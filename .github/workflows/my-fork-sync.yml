@@ -10,6 +10,8 @@ jobs:
     name: Sync latest commits from upstream repo
     runs-on: ubuntu-latest
     if: github.repository_owner != 'Decohererk'
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout target repo
