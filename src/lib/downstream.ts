@@ -304,10 +304,6 @@ export async function getDetailFromApi(
   apiSite: ApiSite,
   id: string,
 ): Promise<SearchResult> {
-  if (apiSite.detail) {
-    return handleSpecialSourceDetail(id, apiSite);
-  }
-
   const encodedId = encodeURIComponent(id);
   const detailUrls = [
     buildApiUrl(apiSite.api, `ac=detail&ids=${encodedId}`),
@@ -349,6 +345,10 @@ export async function getDetailFromApi(
     } catch (error) {
       lastError = error;
     }
+  }
+
+  if (apiSite.detail) {
+    return handleSpecialSourceDetail(id, apiSite);
   }
 
   throw lastError instanceof Error
