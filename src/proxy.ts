@@ -253,6 +253,7 @@ function shouldSkipAuth(pathname: string): boolean {
     '/api/tvbox/config',
     '/api/tvbox/diagnose',
     '/api/tvbox/douban',
+    '/api/tvbox/image',
     '/api/tvbox/search',
     '/api/proxy/spider.jar',
     '/api/proxy/m3u8-filter',

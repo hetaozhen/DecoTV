@@ -10,6 +10,7 @@ import {
   resolveServerDoubanProxyConfig,
 } from '@/lib/douban-proxy';
 import { getDetailFromApi, searchFromApi } from '@/lib/downstream';
+import { getEffectiveRequestOrigin } from '@/lib/request-protocol';
 import { rankSearchResults } from '@/lib/search-ranking';
 import {
   decodeTvboxId,
@@ -323,7 +324,32 @@ function toCategoryResponse() {
   };
 }
 
-function toDoubanVod(item: DoubanItem, category: TvboxDoubanCategory) {
+function isDoubanImageUrl(rawUrl: string): boolean {
+  try {
+    const { hostname, protocol } = new URL(rawUrl);
+    if (protocol !== 'http:' && protocol !== 'https:') return false;
+    const host = hostname.toLowerCase();
+    return host === 'doubanio.com' || host.endsWith('.doubanio.com');
+  } catch {
+    return false;
+  }
+}
+
+function toTvboxPosterUrl(request: NextRequest, poster?: string): string {
+  const trimmed = (poster || '').trim();
+  if (!trimmed) return '';
+  if (!isDoubanImageUrl(trimmed)) return trimmed;
+  const baseUrl =
+    (process.env.NEXT_PUBLIC_SITE_BASE || '').trim().replace(/\/$/, '') ||
+    getEffectiveRequestOrigin(request);
+  return `${baseUrl}/api/tvbox/image?url=${encodeURIComponent(trimmed)}`;
+}
+
+function toDoubanVod(
+  request: NextRequest,
+  item: DoubanItem,
+  category: TvboxDoubanCategory,
+) {
   const payload: TvboxEncodedIdPayload = {
     kind: 'douban',
     id: item.id,
@@ -337,7 +363,7 @@ function toDoubanVod(item: DoubanItem, category: TvboxDoubanCategory) {
   return {
     vod_id: encodeTvboxId(payload),
     vod_name: item.title,
-    vod_pic: item.poster,
+    vod_pic: toTvboxPosterUrl(request, item.poster),
     vod_remarks: item.rate ? `豆瓣 ${item.rate}` : item.year || '',
     vod_year: item.year || '',
     type_name: category.type_name,
@@ -439,6 +465,7 @@ async function searchPlayableSources(
 }
 
 function mergePlayableResultsAsVod(
+  request: NextRequest,
   payload: Extract<TvboxEncodedIdPayload, { kind: 'douban' }>,
   results: SearchResult[],
 ) {
@@ -449,7 +476,10 @@ function mergePlayableResultsAsVod(
   return {
     vod_id: encodeTvboxId(payload),
     vod_name: payload.title,
-    vod_pic: payload.poster || playableResults[0]?.poster || '',
+    vod_pic: toTvboxPosterUrl(
+      request,
+      payload.poster || playableResults[0]?.poster || '',
+    ),
     vod_remarks: payload.rate ? `豆瓣 ${payload.rate}` : payload.year || '',
     vod_year: payload.year || playableResults[0]?.year || '',
     vod_content:
@@ -500,6 +530,7 @@ async function getDetailVod(
         4,
       );
       return mergePlayableResultsAsVod(
+        request,
         {
           kind: 'douban',
           id: payload.id,
@@ -512,7 +543,7 @@ async function getDetailVod(
   }
 
   const results = await searchPlayableSources(request, payload.title, 6);
-  return mergePlayableResultsAsVod(payload, results);
+  return mergePlayableResultsAsVod(request, payload, results);
 }
 
 export async function GET(request: NextRequest) {
@@ -541,8 +572,9 @@ export async function GET(request: NextRequest) {
     }
 
     const ids = getLastNonEmptySearchParam(searchParams, ['ids', 'id']);
-    if (ac === 'detail' || ids) {
-      const vod = await getDetailVod(request, ids);
+    if (ids) {
+      const targetId = ids.split(',').find((v) => v.trim())?.trim() || ids;
+      const vod = await getDetailVod(request, targetId);
       return jsonText({
         code: 1,
         msg: 'success',
@@ -577,7 +609,7 @@ export async function GET(request: NextRequest) {
         type_id: item.type_id,
         type_name: item.type_name,
       })),
-      list: list.map((item) => toDoubanVod(item, category)),
+      list: list.map((item) => toDoubanVod(request, item, category)),
     });
   } catch (error) {
     console.error('[TVBox Douban] failed:', error);

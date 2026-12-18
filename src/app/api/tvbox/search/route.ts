@@ -120,7 +120,7 @@ export async function GET(request: NextRequest) {
       'id',
       'vod_id',
     ]);
-    const wantsDetail = ac === 'detail' || Boolean(detailId);
+    const wantsDetail = Boolean(detailId);
     const query = getLastNonEmptySearchParam(searchParams, [
       'wd',
       'q',
@@ -135,11 +135,11 @@ export async function GET(request: NextRequest) {
       buildResolutionFilterFromSearchParams(searchParams);
 
     // 参数验证
-    if (!sourceKey || (!query && !wantsDetail)) {
+    if (!sourceKey) {
       return NextResponse.json(
         {
           code: 400,
-          msg: '缺少必要参数: source 或 wd',
+          msg: '缺少必要参数: source',
           list: [],
         },
         { status: 400 },
@@ -252,6 +252,105 @@ export async function GET(request: NextRequest) {
             headers: buildTvboxHeaders({
               'Cache-Control': 'no-store',
             }),
+          },
+        );
+      }
+    }
+
+    if (!query && !wantsDetail) {
+      if (shouldFilter && targetSource.is_adult) {
+        return NextResponse.json(
+          {
+            code: 1,
+            msg: '该视频源已被成人内容过滤策略禁用',
+            page: 1,
+            pagecount: 1,
+            limit: 0,
+            total: 0,
+            class: [],
+            list: [],
+          },
+          {
+            status: 200,
+            headers: buildTvboxHeaders({
+              'Cache-Control': 'public, max-age=60, s-maxage=60',
+              'X-Filter-Applied': 'true',
+            }),
+          },
+        );
+      }
+
+      try {
+        const upstreamUrl = new URL(targetSource.api);
+        const forwardAc =
+          ac || (searchParams.get('t') ? 'videolist' : 'list');
+        upstreamUrl.searchParams.set('ac', forwardAc);
+        for (const param of ['t', 'pg', 'h', 'ext']) {
+          const val = searchParams.get(param)?.trim();
+          if (val) upstreamUrl.searchParams.set(param, val);
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          const upstreamRes = await fetch(upstreamUrl.toString(), {
+            signal: controller.signal,
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Linux; Android 11; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Mobile Safari/537.36',
+              Accept: 'application/json, text/plain, */*',
+            },
+          });
+          if (!upstreamRes.ok) {
+            throw new Error(`HTTP ${upstreamRes.status}`);
+          }
+          const data = (await upstreamRes.json()) as Record<string, unknown>;
+          if (shouldFilter) {
+            if (Array.isArray(data.class)) {
+              data.class = data.class.filter((item: unknown) => {
+                const rec = item as Record<string, unknown>;
+                return !containsYellowKeyword(
+                  typeof rec?.type_name === 'string' ? rec.type_name : '',
+                );
+              });
+            }
+            if (Array.isArray(data.list)) {
+              data.list = data.list.filter((item: unknown) => {
+                const rec = item as Record<string, unknown>;
+                return !containsYellowKeyword(
+                  typeof rec?.vod_name === 'string' ? rec.vod_name : '',
+                  typeof rec?.type_name === 'string' ? rec.type_name : '',
+                  typeof rec?.vod_remarks === 'string' ? rec.vod_remarks : '',
+                );
+              });
+            }
+          }
+
+          return NextResponse.json(data, {
+            headers: buildTvboxHeaders({
+              'Cache-Control': 'public, max-age=180, s-maxage=180',
+              'X-Filter-Applied': shouldFilter ? 'true' : 'false',
+            }),
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (error) {
+        console.error('[TVBox Search Proxy] Browse passthrough error:', error);
+        return NextResponse.json(
+          {
+            code: 1,
+            msg: error instanceof Error ? error.message : '分类列表获取失败',
+            page: 1,
+            pagecount: 1,
+            limit: 0,
+            total: 0,
+            class: [],
+            list: [],
+          },
+          {
+            status: 200,
+            headers: buildTvboxHeaders({ 'Cache-Control': 'no-store' }),
           },
         );
       }
